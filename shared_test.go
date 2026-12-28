@@ -101,3 +101,17 @@ func TestWhatTheStateFolderHeldMovesToTheSharedFolder(t *testing.T) {
 		t.Fatal("gone")
 	}
 }
+
+func TestPythonRunStartsTheInterpreterItself(t *testing.T) {
+	a := &runAdapter{lang: "python", l: runLaunch{Program: "/p/a.py", Python: "/p/.venv/bin/python"}}
+	if err := a.build(); err != nil || a.bin != "/p/.venv/bin/python" || strings.Join(a.pre, " ") != "-u "+filepath.FromSlash("/p/a.py") {
+		t.Fatal(err, a.bin, a.pre)
+	}
+	a = &runAdapter{lang: "python", l: runLaunch{Module: "pytest"}}
+	if err := a.build(); err != nil || a.bin != "python3" || strings.Join(a.pre, " ") != "-u -m pytest" {
+		t.Fatal(err, a.bin, a.pre)
+	}
+	if (&runAdapter{lang: "python"}).build() == nil {
+		t.Fatal("no program and no module is an error")
+	}
+}

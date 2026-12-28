@@ -12,6 +12,8 @@ them (`[debugger.TYPE]` in extension.ini) and prepares launches (feature `debug`
   flint's own copy of debugpy, which **Debug: Install debugpy** or the Debug Adapters page installs:
   nothing is installed in the project), and the program in a terminal tab by default
   (`console = integratedTerminal`) so it can read input.
+  **Run** (without debugging) starts that python on the file or module itself and needs no
+  debugpy; its output is in the Run tab, and it takes no keyboard input there.
 - **JavaScript and TypeScript** (`type = node`): Microsoft's js-debug as a DAP server, in
   `~/.local/share/flint-js-debug` (**Debug: Install js-debug**). The extension resolves `node` to
   js-debug's own `pwa-node`, which runs the program in a child session; without `program` the open

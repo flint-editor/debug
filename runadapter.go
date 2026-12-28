@@ -34,6 +34,8 @@ type runLaunch struct {
 	DlvCwd     string          `json:"dlvCwd"`
 	Env        map[string]any  `json:"env"`
 	BuildFlags json.RawMessage `json:"buildFlags"`
+	Module     string          `json:"module"` // python
+	Python     string          `json:"python"`
 }
 
 type runAdapter struct {
@@ -45,6 +47,8 @@ type runAdapter struct {
 	bin   string     // what the build made, removed when the program ended
 	tmp   string
 	l     runLaunch
+	lang  string   // "python": no build, the interpreter runs the program or module
+	pre   []string // the interpreter's own arguments, before the program's
 	built bool
 	stop  bool
 	done  chan struct{} // closed when the program (or a failed build) is over
@@ -116,6 +120,23 @@ func runFlags(raw json.RawMessage) []string {
 // module's folder, as Delve does; exec mode runs the program as it is
 func (a *runAdapter) build() error {
 	l := a.l
+	if a.lang == "python" {
+		// the project's interpreter (resolvePython names it) runs the file or the module itself:
+		// debugpy is for Debug
+		a.bin = l.Python
+		if a.bin == "" {
+			a.bin = "python3"
+		}
+		switch {
+		case l.Module != "":
+			a.pre = []string{"-u", "-m", l.Module}
+		case l.Program != "":
+			a.pre = []string{"-u", filepath.FromSlash(l.Program)}
+		default:
+			return fmt.Errorf("the configuration has no program and no module")
+		}
+		return nil
+	}
 	program := filepath.FromSlash(l.Program)
 	if l.Mode == "exec" {
 		a.bin = program
@@ -172,9 +193,9 @@ func (a *runAdapter) build() error {
 // flint's own, its output the console's; when it ends: exited, terminated
 func (a *runAdapter) start() {
 	l := a.l
-	cmd := exec.Command(a.bin, l.Args...)
+	cmd := exec.Command(a.bin, append(append([]string(nil), a.pre...), l.Args...)...)
 	cmd.Dir = filepath.FromSlash(l.Cwd)
-	if cmd.Dir == "" {
+	if cmd.Dir == "" && a.lang == "" {
 		cmd.Dir = filepath.FromSlash(l.Program)
 		if strings.HasSuffix(cmd.Dir, ".go") || l.Mode == "exec" {
 			cmd.Dir = filepath.Dir(cmd.Dir)
@@ -244,6 +265,9 @@ func (a *runAdapter) halt(kill bool) {
 
 func runAdapterMain() {
 	a := &runAdapter{out: bufio.NewWriter(os.Stdout), done: make(chan struct{})}
+	if len(os.Args) > 2 {
+		a.lang = os.Args[2] // run-adapter python
+	}
 	in := bufio.NewReader(os.Stdin)
 	for {
 		length := 0

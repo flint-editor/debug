@@ -535,7 +535,13 @@ func (p *pages) install(a *adapter) {
 		p.ext.Toast(a.title + " is installed from the Debug Adapters page, which this flint does not have")
 		return
 	}
+	// asked for as a run found the adapter missing, the extension may have just started: the
+	// registry is read within moments
 	pkg := p.reg.named(a.mason)
+	for i := 0; pkg == nil && i < 40; i++ {
+		time.Sleep(500 * time.Millisecond)
+		pkg = p.reg.named(a.mason)
+	}
 	if pkg == nil {
 		p.ext.Toast("mason-registry has no " + a.mason + " yet")
 		return
