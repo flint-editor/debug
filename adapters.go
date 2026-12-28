@@ -531,6 +531,10 @@ func (p *pages) install(a *adapter) {
 		p.ext.Toast(a.title + " comes with Xcode's command line tools: run xcode-select --install")
 		return
 	}
+	if p.reg == nil { // a flint with no Debug Adapters page: the registry was never read
+		p.ext.Toast(a.title + " is installed from the Debug Adapters page, which this flint does not have")
+		return
+	}
 	pkg := p.reg.named(a.mason)
 	if pkg == nil {
 		p.ext.Toast("mason-registry has no " + a.mason + " yet")
