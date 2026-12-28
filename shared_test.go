@@ -104,7 +104,7 @@ func TestWhatTheStateFolderHeldMovesToTheSharedFolder(t *testing.T) {
 
 func TestPythonRunStartsTheInterpreterItself(t *testing.T) {
 	a := &runAdapter{lang: "python", l: runLaunch{Program: "/p/a.py", Python: "/p/.venv/bin/python"}}
-	if err := a.build(); err != nil || a.bin != "/p/.venv/bin/python" || strings.Join(a.pre, " ") != "-u /p/a.py" {
+	if err := a.build(); err != nil || a.bin != "/p/.venv/bin/python" || strings.Join(a.pre, " ") != "-u "+filepath.FromSlash("/p/a.py") {
 		t.Fatal(err, a.bin, a.pre)
 	}
 	a = &runAdapter{lang: "python", l: runLaunch{Module: "pytest"}}
