@@ -163,6 +163,11 @@ class Real(unittest.TestCase):
         else:
             subprocess.run([str(python), '-m', 'venv', '--system-site-packages', str(self.proj / '.venv')], check=True)
         venv = self.proj / '.venv/bin'
+        # flint's own copy of debugpy, where the Debug Adapters page installs it: the project's
+        # python runs it from there
+        where = subprocess.run([str(python), '-c', 'import debugpy, os; print(os.path.dirname(debugpy.__file__))'],
+                               capture_output=True, text=True, check=True).stdout.strip()
+        shutil.copytree(where, self.work / '.flint/adapters/debugpy/debugpy')
         (self.proj / 'ask.py').write_text("import sys\nname = input('name? ')\nprint('hello', name, sys.executable)\n")
         (self.proj / '.flint/launch.ini').write_text('[Current file]\ntype = python\nprogram = ${file}\n')
         out = self.run_flint(['ask.py'], ['wait 300', 'debug-start Current file', 'wait 3000', 'dialog yes',
