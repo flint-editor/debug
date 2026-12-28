@@ -15,6 +15,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -114,8 +116,59 @@ func (p *pages) offFor(typ string) *adapter {
 	return nil
 }
 
-func (p *pages) binDir() string     { return filepath.Join(p.state, "adapters", "bin") }
-func (p *pages) jsDebugDir() string { return filepath.Join(p.state, "adapters", "js-debug") }
+// dir is where the adapters are installed: flint's home's folder of them (~/.flint/adapters, which
+// flint names in FLINT_ADAPTERS: shared by every project, kept when the extension is installed
+// again), or with an older flint the state folder's
+func (p *pages) dir() string {
+	if d := os.Getenv("FLINT_ADAPTERS"); d != "" {
+		return d
+	}
+	return filepath.Join(p.state, "adapters")
+}
+
+func (p *pages) binDir() string     { return filepath.Join(p.dir(), "bin") }
+func (p *pages) jsDebugDir() string { return filepath.Join(p.dir(), "js-debug") }
+func (p *pages) debugpyDir() string { return filepath.Join(p.dir(), "debugpy") }
+
+// debugpyAdapter is the adapter's folder (python runs it: "python DIR"), there or not
+func (p *pages) debugpyAdapter() string { return filepath.Join(p.debugpyDir(), "debugpy", "adapter") }
+
+// moveIn moves what an earlier version installed in the state folder into dir, once
+func (p *pages) moveIn() {
+	old := filepath.Join(p.state, "adapters")
+	if p.dir() == old {
+		return
+	}
+	for _, name := range []string{"bin", "js-debug"} {
+		from, to := filepath.Join(old, name), filepath.Join(p.dir(), name)
+		if !exists(from) || exists(to) {
+			continue
+		}
+		os.MkdirAll(p.dir(), 0700)
+		if os.Rename(from, to) != nil && copyTree(from, to) == nil {
+			os.RemoveAll(from)
+		}
+	}
+}
+
+// marker reads a version file the page wrote next to what it installed (named for rhun before)
+func marker(path string) string {
+	for _, f := range []string{path, strings.Replace(path, ".flint-version", ".rhun-version", 1)} {
+		if data, err := os.ReadFile(f); err == nil {
+			return strings.TrimSpace(string(data))
+		}
+	}
+	return ""
+}
+
+func markerTime(path string) (time.Time, bool) {
+	for _, f := range []string{path, strings.Replace(path, ".flint-version", ".rhun-version", 1)} {
+		if st, err := os.Stat(f); err == nil {
+			return st.ModTime(), true
+		}
+	}
+	return time.Time{}, false
+}
 
 // versionIn runs the program and finds the version in all it prints, or "". A program just built
 // can be slow to start the first time (macOS checks it), so it has 15 seconds.
@@ -141,12 +194,11 @@ func (p *pages) installedDelve(path string) string {
 	if err != nil {
 		return ""
 	}
-	mark, err := os.Stat(p.delveMarker())
-	if err != nil || mark.ModTime().Before(bin.ModTime()) {
+	mark, ok := markerTime(p.delveMarker())
+	if !ok || mark.Before(bin.ModTime()) {
 		return ""
 	}
-	data, _ := os.ReadFile(p.delveMarker())
-	return strings.TrimSpace(string(data))
+	return marker(p.delveMarker())
 }
 
 // installing says whether the page is installing or updating that adapter
@@ -178,6 +230,7 @@ func (p *pages) delvePath() string {
 // takeOverJSDebug copies ~/.local/share/flint-js-debug (the old Install js-debug) into the state
 // folder once, so the manifest's new path finds it
 func (p *pages) takeOverJSDebug() {
+	p.moveIn()
 	if exists(filepath.Join(p.jsDebugDir(), "js-debug")) {
 		return
 	}
@@ -245,16 +298,13 @@ func (p *pages) rows() []adapterRow {
 				r.state, r.errorT = "missing", "dlv is not installed"
 			}
 		case "debugpy":
-			py := p.python()
-			r.path = py + " -m debugpy.adapter"
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			o, err := exec.CommandContext(ctx, py, "-c", "import debugpy; print(debugpy.__version__)").Output()
-			cancel()
-			if err != nil {
-				r.state, r.errorT = "missing", "debugpy is not installed in "+py
-			} else {
-				r.version = strings.TrimSpace(string(o))
+			// flint's own copy, which the project's python runs: nothing is installed in the project
+			if !exists(filepath.Join(p.debugpyAdapter(), "__main__.py")) {
+				r.state, r.errorT = "missing", "debugpy is not installed"
+				break
 			}
+			r.path = p.python() + " " + p.debugpyAdapter()
+			r.version = marker(filepath.Join(p.debugpyDir(), ".flint-version"))
 		case "js-debug":
 			p.takeOverJSDebug()
 			server := filepath.Join(p.jsDebugDir(), "js-debug", "src", "dapDebugServer.js")
@@ -297,6 +347,9 @@ func (p *pages) rows() []adapterRow {
 		}
 		if p.processes() && p.installing(a.id) {
 			r.state, r.errorT = "installing", ""
+		}
+		if r.state == "missing" && pkg != nil {
+			continue // not here, and Browse installs it: not a row of Installed
 		}
 		out = append(out, r)
 	}
@@ -349,7 +402,8 @@ func (p *pages) catalog(rows []adapterRow) []byte {
 		if have[a.id] {
 			state = "installed"
 		}
-		fields := []string{pkg.Name, pkg.Description, a.langs, pkg.sourceText(), pkg.version(), ""}
+		// named as its row is: the page finds the row of an entry that is being installed by it
+		fields := []string{a.id, pkg.Description, a.langs, pkg.sourceText(), pkg.version(), ""}
 		entries.WriteString(state)
 		for i, f := range fields {
 			fields[i] = oneLine(f)
@@ -503,7 +557,6 @@ func (p *pages) install(a *adapter) {
 			defer p.ext.ProgressEnd(pr)
 		}
 	}
-	cutoff := time.Now().Add(-releaseDelay).UTC().Format(time.RFC3339)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	var err error
@@ -520,31 +573,69 @@ func (p *pages) install(a *adapter) {
 			os.WriteFile(p.delveMarker(), []byte(pu.version+"\n"), 0600)
 		}
 	case "debugpy":
-		py := p.python()
-		if py == "python3" || py == "python" {
-			err = errors.New("the project has no virtual environment (.venv or venv) to install it in")
-			break
-		}
-		args := []string{"-m", "pip", "install", "--quiet"}
-		if pipHasUploadCutoff(ctx, py) {
-			args = append(args, "--uploaded-prior-to="+cutoff)
-		}
-		err = runTool(ctx, nil, py, append(args, "debugpy=="+pu.version)...)
+		err = p.installDebugpy(pu.version)
 	case "js-debug":
 		err = p.installJSDebug(pkg, pu)
 	}
 	if err != nil {
 		p.ext.Toast("Installing " + a.title + " failed: " + err.Error())
+		p.ext.Logf("installing %s %s: %v", a.id, pu.version, err) // the log keeps what the toast said
 		return
 	}
 	p.ext.Toast(fmt.Sprintf("%s %s installed", a.title, pu.version))
 }
 
+var pypi = "https://pypi.org" // tests point it elsewhere
+
+// installDebugpy unpacks debugpy's wheel for any python from PyPI into a fresh folder and puts it in
+// place of the old one. No python runs: the project's interpreter only starts the adapter later.
+func (p *pages) installDebugpy(version string) error {
+	client := &http.Client{Timeout: 10 * time.Minute}
+	meta, err := download(client, pypi+"/pypi/debugpy/"+version+"/json", 8<<20)
+	if err != nil {
+		return err
+	}
+	var info struct {
+		Urls []struct {
+			Filename, URL string
+			Digests       struct{ Sha256 string }
+		}
+	}
+	if err := json.Unmarshal(meta, &info); err != nil {
+		return errors.New("PyPI's answer cannot be read")
+	}
+	for _, u := range info.Urls {
+		if !strings.HasSuffix(u.Filename, "-none-any.whl") {
+			continue
+		}
+		data, err := download(client, u.URL, assetLimit)
+		if err != nil {
+			return err
+		}
+		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != u.Digests.Sha256 {
+			return fmt.Errorf("%s does not match the SHA-256 PyPI lists for it", u.Filename)
+		}
+		fresh := p.debugpyDir() + ".new"
+		os.RemoveAll(fresh)
+		if err := unpack(data, "debugpy.zip", fresh, ""); err != nil {
+			return err
+		}
+		if !exists(filepath.Join(fresh, "debugpy", "adapter", "__main__.py")) {
+			os.RemoveAll(fresh)
+			return errors.New("the wheel has no debugpy/adapter")
+		}
+		os.WriteFile(filepath.Join(fresh, ".flint-version"), []byte(version+"\n"), 0644)
+		os.RemoveAll(p.debugpyDir())
+		return os.Rename(fresh, p.debugpyDir())
+	}
+	return errors.New("PyPI has no wheel of debugpy " + version + " for any python")
+}
+
 // jsDebugVersion is the version the page installed (.flint-version), else package.json's, else ""
 func (p *pages) jsDebugVersion() string {
 	dir := filepath.Join(p.jsDebugDir(), "js-debug")
-	if data, err := os.ReadFile(filepath.Join(dir, ".flint-version")); err == nil {
-		return strings.TrimSpace(string(data))
+	if v := marker(filepath.Join(dir, ".flint-version")); v != "" {
+		return v
 	}
 	var meta struct {
 		Version string `json:"version"`
