@@ -29,6 +29,7 @@ func (d *debug) Ready(ext *flintext.Ext, project string) {
 	if d.pg.state != "" {
 		d.pg.takeOverJSDebug() // before a node launch's adapter looks for it
 	}
+	d.pg.moveIn() // before a session asks for an adapter in the new place
 	d.pg.start()
 }
 
@@ -37,7 +38,7 @@ func (d *debug) Run(ext *flintext.Ext, command string, doc flintext.Doc) {
 	case "debug.install_delve":
 		ext.Term("go install github.com/go-delve/delve/cmd/dlv@latest")
 	case "debug.install_debugpy":
-		ext.Term(d.python("") + " -m pip install debugpy")
+		go d.pg.action("install", "debugpy") // flint's own copy, as the Debug Adapters page installs it
 	case "debug.install_js_debug":
 		ext.Term(jsDebugInstall)
 	}

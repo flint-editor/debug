@@ -1,0 +1,103 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func wheel(t *testing.T) []byte {
+	var b bytes.Buffer
+	zw := zip.NewWriter(&b)
+	for _, name := range []string{"debugpy/__init__.py", "debugpy/adapter/__main__.py", "debugpy-1.8.22.dist-info/METADATA"} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write([]byte("# " + name + "\n"))
+	}
+	zw.Close()
+	return b.Bytes()
+}
+
+func TestDebugpyIsUnpackedFromItsWheelIntoTheSharedFolder(t *testing.T) {
+	data := wheel(t)
+	sum := sha256.Sum256(data)
+	digest := hex.EncodeToString(sum[:])
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/pypi/debugpy/1.8.22/json":
+			fmt.Fprintf(w, `{"urls":[{"filename":"debugpy-1.8.22-cp312-cp312-macosx_14_0_universal2.whl","url":"%s/no","digests":{"sha256":"x"}},
+				{"filename":"debugpy-1.8.22-py2.py3-none-any.whl","url":"%s/whl","digests":{"sha256":"%s"}}]}`, srv.URL, srv.URL, digest)
+		case "/whl":
+			w.Write(data)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	old := pypi
+	pypi = srv.URL
+	defer func() { pypi = old }()
+
+	shared := filepath.Join(t.TempDir(), "adapters")
+	t.Setenv("FLINT_ADAPTERS", shared)
+	p := &pages{state: t.TempDir(), python: func() string { return "/proj/.venv/bin/python" }}
+	row := func() adapterRow {
+		for _, r := range p.rows() {
+			if r.id == "debugpy" {
+				return r
+			}
+		}
+		t.Fatal("no debugpy row")
+		return adapterRow{}
+	}
+	if r := row(); r.state != "missing" {
+		t.Fatalf("before: %+v", r)
+	}
+	if err := p.installDebugpy("1.8.22"); err != nil {
+		t.Fatal(err)
+	}
+	r := row()
+	if r.state != "idle" || r.version != "1.8.22" || r.path != "/proj/.venv/bin/python "+filepath.Join(shared, "debugpy", "debugpy", "adapter") {
+		t.Fatalf("after: %+v", r)
+	}
+	// a wheel that is not the one PyPI lists is refused, and the old copy stays
+	data = append(data, 'x')
+	if err := p.installDebugpy("1.8.22"); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("%v", err)
+	}
+	if row().version != "1.8.22" {
+		t.Fatal("the old copy is gone")
+	}
+}
+
+func TestWhatTheStateFolderHeldMovesToTheSharedFolder(t *testing.T) {
+	state, shared := t.TempDir(), filepath.Join(t.TempDir(), "adapters")
+	os.MkdirAll(filepath.Join(state, "adapters", "bin"), 0700)
+	os.WriteFile(filepath.Join(state, "adapters", "bin", "dlv"), []byte("#!/bin/sh\n"), 0755)
+	os.WriteFile(filepath.Join(state, "adapters", "bin", "dlv.rhun-version"), []byte("v1.26.0\n"), 0600) // an old name
+	t.Setenv("FLINT_ADAPTERS", shared)
+	p := &pages{state: state}
+	p.moveIn()
+	dlv := filepath.Join(shared, "bin", "dlv")
+	if !exists(dlv) || exists(filepath.Join(state, "adapters", "bin")) {
+		t.Fatal("not moved")
+	}
+	if v := p.installedDelve(dlv); v != "v1.26.0" {
+		t.Fatalf("version %q", v)
+	}
+	p.moveIn() // again: nothing to do
+	if !exists(dlv) {
+		t.Fatal("gone")
+	}
+}

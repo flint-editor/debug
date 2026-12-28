@@ -8,8 +8,9 @@ them (`[debugger.TYPE]` in extension.ini) and prepares launches (feature `debug`
   `testAtCursor = yes` (the "Test at cursor" template) runs only the test the cursor is in
   (`-test.run ^TestXxx$`); outside a Go module it says so instead of launching. Delve listens on a
   port flint picks (`dap --listen=127.0.0.1:${port}`).
-- **Python**: the project's `.venv` or `venv` interpreter when `python` is not set (debugpy must be
-  installed there: **Debug: Install debugpy**), and the program in a terminal tab by default
+- **Python**: the project's `.venv` or `venv` interpreter when `python` is not set (it runs
+  flint's own copy of debugpy, which **Debug: Install debugpy** or the Debug Adapters page installs:
+  nothing is installed in the project), and the program in a terminal tab by default
   (`console = integratedTerminal`) so it can read input.
 - **JavaScript and TypeScript** (`type = node`): Microsoft's js-debug as a DAP server, in
   `~/.local/share/flint-js-debug` (**Debug: Install js-debug**). The extension resolves `node` to
@@ -67,10 +68,14 @@ release at least a week old, its SHA-256 checked; `registry.go`, `install.go` an
 `servers_versions.go` are copies of the lsp extension's). The page's actions (`0 dap-action ACTION
 ID`): **Off/On** (kept in `$FLINT_STATE/adapters-off`; a launch of an adapter that is off is refused
 in `debug-resolve`, so not for C, which is not resolved), **Update/Install**: Delve with `go install`
-into `$FLINT_STATE/adapters/bin` (extension.ini's `program` tries it before `dlv`), js-debug's release
-unpacked into `$FLINT_STATE/adapters/js-debug` (where `args` start it; the copy the old **Debug:
-Install js-debug** put in `~/.local/share/flint-js-debug` is taken over once, through `FLINT_HOME`),
-debugpy with the project's pip (`--uploaded-prior-to` a week ago when pip has it). lldb-dap is shown
+into `bin` (extension.ini's `program` tries it before `dlv`), js-debug's release unpacked into
+`js-debug` (where `args` start it; the copy the old **Debug: Install js-debug** put in
+`~/.local/share/flint-js-debug` is taken over once, through `FLINT_HOME`), debugpy's wheel for any
+python from PyPI, its SHA-256 checked, unpacked into `debugpy` (no python runs to install it). They
+are all in flint's home's folder of adapters, `~/.flint/adapters` (`$FLINT_ADAPTERS`,
+`${adapters}` in extension.ini), shared by every project; what an earlier version put in
+`$FLINT_STATE/adapters` moves there once. An adapter that is not installed is not a row of
+Installed: Browse has it. lldb-dap is shown
 but comes with Xcode's command line tools. When flint agrees `lsp-processes`, each row names the
 `[debugger.TYPE]`s the adapter serves. flint starts the adapters itself, so while a session runs one
 the page shows it in use with its pid, memory and log (its error output, which flint keeps in
