@@ -477,6 +477,15 @@ func (d *debug) moduleDir(dir string) string {
 func (d *debug) resolvePython(req flintext.DebugResolveRequest) (flintext.DebugConfig, error) {
 	c := append(flintext.DebugConfig(nil), req.Config...)
 	changed := false
+	// Run (without the debugger) starts python itself, with no debugpy: the extension's own adapter
+	// (python-run, runadapter.go). debugpy is for Debug, and for attaching
+	if req.NoDebug && req.Request == "launch" {
+		c.Set("type", flintext.DebugStr("python-run"))
+		if c.String("python") == "" {
+			c.Set("python", flintext.DebugStr(d.python("")))
+		}
+		return c, nil
+	}
 	if c.String("python") == "" {
 		if p := d.python(""); p != "python3" {
 			c.Set("python", flintext.DebugStr(p))
