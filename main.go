@@ -99,6 +99,12 @@ func (d *debug) resolveNode(req flintext.DebugResolveRequest) (flintext.DebugCon
 			}
 		}
 	}
+	// Run (without the debugger) starts node itself, with no js-debug and no inspector: the
+	// extension's own adapter (node-run, runadapter.go). js-debug is for Debug, and for attaching
+	if req.NoDebug && req.Request == "launch" {
+		c.Set("type", flintext.DebugStr("node-run"))
+		return c, nil
+	}
 	if _, ok := c.Get("skipFiles"); !ok {
 		c.SetList("skipFiles", []string{"<node_internals>/**"})
 	}

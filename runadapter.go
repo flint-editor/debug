@@ -36,6 +36,9 @@ type runLaunch struct {
 	BuildFlags json.RawMessage `json:"buildFlags"`
 	Module     string          `json:"module"` // python
 	Python     string          `json:"python"`
+	// node
+	RuntimeExecutable string          `json:"runtimeExecutable"`
+	RuntimeArgs       json.RawMessage `json:"runtimeArgs"`
 }
 
 type runAdapter struct {
@@ -47,7 +50,7 @@ type runAdapter struct {
 	bin   string     // what the build made, removed when the program ended
 	tmp   string
 	l     runLaunch
-	lang  string   // "python": no build, the interpreter runs the program or module
+	lang  string   // "python", "node": no build, the interpreter runs the program (or module)
 	pre   []string // the interpreter's own arguments, before the program's
 	built bool
 	stop  bool
@@ -134,6 +137,22 @@ func (a *runAdapter) build() error {
 			a.pre = []string{"-u", filepath.FromSlash(l.Program)}
 		default:
 			return fmt.Errorf("the configuration has no program and no module")
+		}
+		return nil
+	}
+	if a.lang == "node" {
+		// node (or the configuration's runtimeExecutable: tsx, npm, bun) runs the program itself,
+		// with no inspector and no js-debug: those are for Debug
+		a.bin = filepath.FromSlash(l.RuntimeExecutable)
+		if a.bin == "" {
+			a.bin = "node"
+		}
+		a.pre = runFlags(l.RuntimeArgs)
+		if l.Program != "" {
+			a.pre = append(a.pre, filepath.FromSlash(l.Program))
+		}
+		if len(a.pre) == 0 {
+			return fmt.Errorf("the configuration has no program and no runtimeArgs")
 		}
 		return nil
 	}
@@ -266,7 +285,7 @@ func (a *runAdapter) halt(kill bool) {
 func runAdapterMain() {
 	a := &runAdapter{out: bufio.NewWriter(os.Stdout), done: make(chan struct{})}
 	if len(os.Args) > 2 {
-		a.lang = os.Args[2] // run-adapter python
+		a.lang = os.Args[2] // run-adapter python, run-adapter node
 	}
 	in := bufio.NewReader(os.Stdin)
 	for {
