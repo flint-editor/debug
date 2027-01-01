@@ -252,7 +252,7 @@ class Real(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_node_run_without_the_debugger(self):
-        # Run starts node itself (node-run): no js-debug to install, no inspector attached
+        # Run starts node itself (runner node): no js-debug to install, no inspector attached
         (self.proj / 'hi.js').write_text('console.log("ran", typeof process.env.NODE_OPTIONS, process.execArgv.length);\n'
                                          'process.exitCode = 4;\n')
         (self.proj / '.flint/launch.ini').write_text('[Current file]\ntype = node\nprogram = ${file}\n')
@@ -261,6 +261,18 @@ class Real(unittest.TestCase):
         self.assertTrue(any('ran undefined 0' in l for l in out), out)
         self.assertFalse(any('Debugger attached' in l for l in out), out)
         self.assertEqual(self.field(self.sessions(out)[0], 'exit'), '4', out)
+
+
+    @unittest.skipUnless(shutil.which('cc'), 'needs cc')
+    def test_c_run_without_the_debugger(self):
+        # Run starts the built program itself (runner exec): no lldb-dap
+        (self.proj / 'hello.c').write_text('#include <stdio.h>\nint main(void) {\n    printf("ran\\n");\n    return 5;\n}\n')
+        subprocess.run(['cc', '-o', str(self.proj / 'hello'), str(self.proj / 'hello.c')], check=True)
+        (self.proj / '.flint/launch.ini').write_text((ROOT / 'debug/c.ini').read_text())
+        out = self.run_flint(['hello.c'], ['wait 300', 'debug-run Launch program', 'wait 1500', 'dialog yes',
+                                          'wait-debug ended 30000', 'wait 300', 'print-debug', 'print-console'])
+        self.assertTrue(any(l.startswith('stdout') and 'ran' in l for l in out), out)
+        self.assertEqual(self.field(self.sessions(out)[0], 'exit'), '5', out)
 
 
 if __name__ == '__main__':

@@ -1,7 +1,7 @@
 // Run without the debugger: `debug run-adapter` is a Debug Adapter of its own for a Go launch that
 // flint starts with Run (noDebug). It builds the program with go and starts what it built, with no
 // Delve: the program's output is the console's, Stop ends it, and it reports how it exited. flint
-// speaks to it as to any adapter (extension.ini's go-run, which resolveGo turns a go launch
+// speaks to it as to any adapter (extension.ini's run, which the resolvers turn a launch
 // without debugging into), so the Run tab, Rerun and Stop work as for any session.
 package main
 
@@ -27,6 +27,7 @@ type runMsg struct {
 }
 
 type runLaunch struct {
+	Runner     string          `json:"runner"` // go, python, node, exec: what resolve set (main.go)
 	Program    string          `json:"program"`
 	Mode       string          `json:"mode"`
 	Args       []string        `json:"args"`
@@ -50,7 +51,7 @@ type runAdapter struct {
 	bin   string     // what the build made, removed when the program ended
 	tmp   string
 	l     runLaunch
-	lang  string   // "python", "node": no build, the interpreter runs the program (or module)
+	lang  string   // "python", "node": no build, the interpreter runs the program (or module); "exec": the program itself
 	pre   []string // the interpreter's own arguments, before the program's
 	built bool
 	stop  bool
@@ -138,6 +139,14 @@ func (a *runAdapter) build() error {
 		default:
 			return fmt.Errorf("the configuration has no program and no module")
 		}
+		return nil
+	}
+	if a.lang == "exec" {
+		// a program that is already built (C, C++, what cargo made for Rust) runs as it is
+		if l.Program == "" {
+			return fmt.Errorf("the configuration has no program")
+		}
+		a.bin = filepath.FromSlash(l.Program)
 		return nil
 	}
 	if a.lang == "node" {
@@ -285,7 +294,7 @@ func (a *runAdapter) halt(kill bool) {
 func runAdapterMain() {
 	a := &runAdapter{out: bufio.NewWriter(os.Stdout), done: make(chan struct{})}
 	if len(os.Args) > 2 {
-		a.lang = os.Args[2] // run-adapter python, run-adapter node
+		a.lang = os.Args[2] // run-adapter python, run-adapter node, run-adapter exec
 	}
 	in := bufio.NewReader(os.Stdin)
 	for {
@@ -318,6 +327,9 @@ func runAdapterMain() {
 			a.respond(req, true, "", map[string]any{"supportsConfigurationDoneRequest": true, "supportsTerminateRequest": true})
 		case "launch":
 			json.Unmarshal(req.Arguments, &a.l)
+			if a.lang == "" && a.l.Runner != "go" {
+				a.lang = a.l.Runner
+			}
 			go func(req runMsg) { // the build, while Stop can still be heard
 				if err := a.build(); err != nil {
 					a.respond(req, false, err.Error(), nil)
