@@ -65,9 +65,32 @@ func (d *debug) ResolveDebug(ext *flintext.Ext, req flintext.DebugResolveRequest
 	case "node":
 		return d.resolveNode(req)
 	case "rust":
-		return d.resolveRust(ext, req)
+		// Run (without the debugger) starts what cargo built itself: lldb-dap is for Debug
+		c, err := d.resolveRust(ext, req)
+		if err == nil && c != nil && req.NoDebug && req.Request == "launch" {
+			c.Set("type", flintext.DebugStr("run"))
+			c.Set("runner", flintext.DebugStr("exec"))
+		}
+		return c, err
+	case "c":
+		return d.resolveC(req)
 	}
 	return nil, nil
+}
+
+// resolveC: Run (without the debugger) starts the program itself, with no lldb-dap: the
+// extension's own adapter (run, runadapter.go). Debug is lldb-dap's, as launch.ini says it
+func (d *debug) resolveC(req flintext.DebugResolveRequest) (flintext.DebugConfig, error) {
+	if !req.NoDebug || req.Request != "launch" {
+		return nil, nil
+	}
+	c := append(flintext.DebugConfig(nil), req.Config...)
+	c.Set("type", flintext.DebugStr("run"))
+	c.Set("runner", flintext.DebugStr("exec"))
+	if c.String("cwd") == "" && d.project != "" {
+		c.Set("cwd", flintext.DebugStr(d.project))
+	}
+	return c, nil
 }
 
 // jsDebugInstall fetches js-debug's DAP server where extension.ini's node and pwa-node start it
@@ -100,9 +123,10 @@ func (d *debug) resolveNode(req flintext.DebugResolveRequest) (flintext.DebugCon
 		}
 	}
 	// Run (without the debugger) starts node itself, with no js-debug and no inspector: the
-	// extension's own adapter (node-run, runadapter.go). js-debug is for Debug, and for attaching
+	// extension's own adapter (run, runadapter.go). js-debug is for Debug, and for attaching
 	if req.NoDebug && req.Request == "launch" {
-		c.Set("type", flintext.DebugStr("node-run"))
+		c.Set("type", flintext.DebugStr("run"))
+		c.Set("runner", flintext.DebugStr("node"))
 		return c, nil
 	}
 	if _, ok := c.Get("skipFiles"); !ok {
@@ -164,10 +188,11 @@ func (d *debug) resolveGo(ext *flintext.Ext, req flintext.DebugResolveRequest) (
 		c.Set("mode", flintext.DebugStr(mode))
 	}
 	// Run (without the debugger) starts the program itself, with no Delve: the extension's own
-	// adapter (go-run, runadapter.go) builds it with go and runs what it built. Delve is for Debug,
+	// adapter (run, runadapter.go) builds it with go and runs what it built. Delve is for Debug,
 	// and for what only it can open (a core, a recording, a remote one)
 	if m := c.String("mode"); req.NoDebug && req.Request == "launch" && (m == "debug" || m == "test" || m == "exec") {
-		c.Set("type", flintext.DebugStr("go-run"))
+		c.Set("type", flintext.DebugStr("run"))
+		c.Set("runner", flintext.DebugStr("go"))
 	}
 	if v, ok := c.Get("testAtCursor"); ok {
 		c.Remove("testAtCursor")
@@ -484,9 +509,10 @@ func (d *debug) resolvePython(req flintext.DebugResolveRequest) (flintext.DebugC
 	c := append(flintext.DebugConfig(nil), req.Config...)
 	changed := false
 	// Run (without the debugger) starts python itself, with no debugpy: the extension's own adapter
-	// (python-run, runadapter.go). debugpy is for Debug, and for attaching
+	// (run, runadapter.go). debugpy is for Debug, and for attaching
 	if req.NoDebug && req.Request == "launch" {
-		c.Set("type", flintext.DebugStr("python-run"))
+		c.Set("type", flintext.DebugStr("run"))
+		c.Set("runner", flintext.DebugStr("python"))
 		if c.String("python") == "" {
 			c.Set("python", flintext.DebugStr(d.python("")))
 		}

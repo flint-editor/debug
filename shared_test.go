@@ -142,11 +142,31 @@ func TestResolveNodeRunWithoutTheDebugger(t *testing.T) {
 	c := flintext.DebugConfig{}
 	c.Set("program", flintext.DebugStr("/p/a.js"))
 	out, err := d.resolveNode(flintext.DebugResolveRequest{Config: c, Request: "launch", NoDebug: true})
-	if err != nil || out.String("type") != "node-run" || out.String("cwd") != "/p" {
+	if err != nil || out.String("type") != "run" || out.String("runner") != "node" || out.String("cwd") != "/p" {
 		t.Fatal(err, out)
 	}
 	out, _ = d.resolveNode(flintext.DebugResolveRequest{Config: c, Request: "launch"})
 	if out.String("type") != "pwa-node" {
 		t.Fatal(out)
+	}
+}
+
+func TestNativeRunStartsTheProgramItself(t *testing.T) {
+	a := &runAdapter{lang: "exec", l: runLaunch{Program: "/p/hello"}}
+	if err := a.build(); err != nil || a.bin != filepath.FromSlash("/p/hello") || len(a.pre) != 0 {
+		t.Fatal(err, a.bin, a.pre)
+	}
+	if (&runAdapter{lang: "exec"}).build() == nil {
+		t.Fatal("no program is an error")
+	}
+	d := &debug{project: "/p"}
+	c := flintext.DebugConfig{}
+	c.Set("program", flintext.DebugStr("/p/hello"))
+	out, err := d.resolveC(flintext.DebugResolveRequest{Config: c, Request: "launch", NoDebug: true})
+	if err != nil || out.String("type") != "run" || out.String("runner") != "exec" || out.String("cwd") != "/p" {
+		t.Fatal(err, out)
+	}
+	if out, _ := d.resolveC(flintext.DebugResolveRequest{Config: c, Request: "launch"}); out != nil {
+		t.Fatal("Debug stays lldb-dap's", out)
 	}
 }
