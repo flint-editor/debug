@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/flint-editor/extension-protocol/go/flintext"
 )
 
 func wheel(t *testing.T) []byte {
@@ -113,5 +116,37 @@ func TestPythonRunStartsTheInterpreterItself(t *testing.T) {
 	}
 	if (&runAdapter{lang: "python"}).build() == nil {
 		t.Fatal("no program and no module is an error")
+	}
+}
+
+func TestNodeRunStartsNodeItself(t *testing.T) {
+	a := &runAdapter{lang: "node", l: runLaunch{Program: "/p/src/index.ts", RuntimeExecutable: "/n/bin/node", RuntimeArgs: json.RawMessage(`["--require","tsx/cjs"]`)}}
+	if err := a.build(); err != nil || a.bin != filepath.FromSlash("/n/bin/node") || strings.Join(a.pre, " ") != "--require tsx/cjs "+filepath.FromSlash("/p/src/index.ts") {
+		t.Fatal(err, a.bin, a.pre)
+	}
+	a = &runAdapter{lang: "node", l: runLaunch{Program: "/p/a.js"}}
+	if err := a.build(); err != nil || a.bin != "node" || strings.Join(a.pre, " ") != filepath.FromSlash("/p/a.js") {
+		t.Fatal(err, a.bin, a.pre)
+	}
+	a = &runAdapter{lang: "node", l: runLaunch{RuntimeExecutable: "npm", RuntimeArgs: json.RawMessage(`"run dev"`)}}
+	if err := a.build(); err != nil || a.bin != "npm" || strings.Join(a.pre, " ") != "run dev" {
+		t.Fatal(err, a.bin, a.pre)
+	}
+	if (&runAdapter{lang: "node"}).build() == nil {
+		t.Fatal("no program and no runtimeArgs is an error")
+	}
+}
+
+func TestResolveNodeRunWithoutTheDebugger(t *testing.T) {
+	d := &debug{project: "/p"}
+	c := flintext.DebugConfig{}
+	c.Set("program", flintext.DebugStr("/p/a.js"))
+	out, err := d.resolveNode(flintext.DebugResolveRequest{Config: c, Request: "launch", NoDebug: true})
+	if err != nil || out.String("type") != "node-run" || out.String("cwd") != "/p" {
+		t.Fatal(err, out)
+	}
+	out, _ = d.resolveNode(flintext.DebugResolveRequest{Config: c, Request: "launch"})
+	if out.String("type") != "pwa-node" {
+		t.Fatal(out)
 	}
 }

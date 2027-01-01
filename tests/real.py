@@ -250,6 +250,18 @@ class Real(unittest.TestCase):
         self.assertTrue(any(l.strip().startswith('s = 3') for l in out), out)
         self.assertTrue(any('3' == l.split(' ', 1)[-1].strip() for l in out if l.startswith('stdout')), out)
 
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_node_run_without_the_debugger(self):
+        # Run starts node itself (node-run): no js-debug to install, no inspector attached
+        (self.proj / 'hi.js').write_text('console.log("ran", typeof process.env.NODE_OPTIONS, process.execArgv.length);\n'
+                                         'process.exitCode = 4;\n')
+        (self.proj / '.flint/launch.ini').write_text('[Current file]\ntype = node\nprogram = ${file}\n')
+        out = self.run_flint(['hi.js'], ['wait 300', 'debug-run Current file', 'wait 1500', 'dialog yes',
+                                        'wait-debug ended 30000', 'wait 300', 'print-debug', 'print-console'])
+        self.assertTrue(any('ran undefined 0' in l for l in out), out)
+        self.assertFalse(any('Debugger attached' in l for l in out), out)
+        self.assertEqual(self.field(self.sessions(out)[0], 'exit'), '4', out)
+
 
 if __name__ == '__main__':
     unittest.main()
